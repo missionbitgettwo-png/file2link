@@ -22,6 +22,70 @@ class Database:
                     is_joined INTEGER DEFAULT 0
                 )
             """)
+            # New table for dynamic settings (like ads)
+            self.conn.execute("""
+                CREATE TABLE IF NOT EXISTS settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT
+                )
+            """)
+            self.conn.execute("""
+                CREATE TABLE IF NOT EXISTS short_links (
+                    slug TEXT PRIMARY KEY,
+                    file_id TEXT,
+                    chat_id INTEGER,
+                    msg_id INTEGER
+                )
+            """)
+
+    def create_short_link(self, file_id, chat_id, msg_id):
+        import random, string
+        while True:
+            slug = ''.join(random.choices(string.ascii_letters + string.digits, k=8))
+            if not self.get_short_link(slug):
+                break
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO short_links (slug, file_id, chat_id, msg_id) VALUES (?, ?, ?, ?)",
+                (slug, file_id, chat_id, msg_id)
+            )
+        return slug
+
+    def get_short_link(self, slug):
+        with self.conn:
+            cursor = self.conn.execute("SELECT file_id, chat_id, msg_id FROM short_links WHERE slug = ?", (slug,))
+            return cursor.fetchone()
+
+    def set_setting(self, key, value):
+        with self.conn:
+            self.conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, value))
+
+    def get_setting(self, key, default=None):
+        with self.conn:
+            cursor = self.conn.execute("SELECT value FROM settings WHERE key = ?", (key,))
+            row = cursor.fetchone()
+            return row[0] if row else default
+
+    def add_user(self, user_id):
+        today = str(date.today())
+        with self.conn:
+            cursor = self.conn.execute("SELECT user_id FROM users WHERE user_id = ?", (user_id,))
+            if not cursor.fetchone():
+                self.conn.execute("INSERT INTO users (user_id, last_date) VALUES (?, ?)", (user_id, today))
+                return True
+            return False
+
+    def increment_global_stat(self, key, amount=1):
+        with self.conn:
+            current = int(self.get_setting(key, 0))
+            self.set_setting(key, str(current + amount))
+            return current + amount
+
+    def get_global_stats(self):
+        total_files = int(self.get_setting("total_files", 0))
+        total_file_size = int(self.get_setting("total_file_size", 0))
+        total_bytes = int(self.get_setting("total_bytes", 0))
+        return total_files, total_file_size, total_bytes
 
     def check_user(self, user_id, daily_limit):
         today = str(date.today())
@@ -74,11 +138,15 @@ class Database:
 
     def get_admin_stats(self):
         with self.conn:
-            total_users = self.conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-            total_refs = self.conn.execute("SELECT SUM(total_referrals) FROM users").fetchone()[0] or 0
-            return total_users, total_refs
-        with self.conn:
             cursor = self.conn.execute("SELECT COUNT(*) FROM users")
-            return cursor.fetchone()[0]
+            total_users = cursor.fetchone()[0]
+            cursor = self.conn.execute("SELECT SUM(total_referrals) FROM users")
+            total_refs = cursor.fetchone()[0] or 0
+            return total_users, total_refs
+
+    def get_all_users(self):
+        with self.conn:
+            cursor = self.conn.execute("SELECT user_id FROM users")
+            return [row[0] for row in cursor.fetchall()]
 
 db = Database()

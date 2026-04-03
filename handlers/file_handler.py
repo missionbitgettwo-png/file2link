@@ -74,6 +74,10 @@ async def handle_file(client: Client, message: Message):
         file_name = getattr(media, "file_name", "Media_File")
         file_size = getattr(media, "file_size", 0)
         
+        # Track Global Statistics
+        db.increment_global_stat("total_files", 1)
+        db.increment_global_stat("total_file_size", file_size)
+        
         # 5. Link Generation
         # IMPORTANT: We use the message.chat.id and message.id to ensure the stream server can find it.
         base = Config.DOMAIN.strip().rstrip('/')
@@ -82,7 +86,9 @@ async def handle_file(client: Client, message: Message):
         if not base:
             base = f"http://localhost:{Config.PORT}"
             
-        streaming_link = f"{base}/download/{file_id}?chat={message.chat.id}&msg={message.id}"
+        # Generate Short Link (Redirect System)
+        slug = db.create_short_link(file_id, message.chat.id, message.id)
+        streaming_link = f"{base}/s/{slug}"
 
         # 6. Final Animation Step
         await status_msg.edit_text("🚀 **Finalizing Link...**\n`[██████████] 100%`")
@@ -94,23 +100,27 @@ async def handle_file(client: Client, message: Message):
         # 7. Professional Success UI
         rem_limit = "♾ Unlimited" if is_admin else (total_limit - used_count)
         
+        # Check for active advertisement
+        current_ad = db.get_setting("ad_message")
+        ad_section = f"\n━━━━━━━━━━━━━━━━━━━━━━\n📢 **Ads:** {current_ad}" if current_ad else ""
+
         response_text = (
-            "✅ **Link Generated Successfully!**\n"
+            "🚀 **Link Generated Successfully!**\n"
             "━━━━━━━━━━━━━━━━━━━━━━\n"
             f"📁 **File Name:** `{file_name}`\n"
             f"⚖️ **File Size:** `{humanbytes(file_size)}`\n"
-            f"📊 **Remaining Today:** `{rem_limit}` files\n"
+            f"📊 **Today's Remaining:** `{rem_limit}` files\n"
             "━━━━━━━━━━━━━━━━━━━━━━\n"
-            "🔗 **Direct Download Link:**\n"
-            f"`{streaming_link}`\n\n"
-            f"✨ **Created by:** {Config.DEVELOPER}"
+            "🔗 **Direct Secure Link:**\n"
+            f"└ `{streaming_link}`\n"
+            f"{ad_section}\n\n"
+            f"✨ **Powered by:** {Config.DEVELOPER}"
         )
         
         await status_msg.edit_text(
             response_text,
             reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("📥 High Speed Download", url=streaming_link)],
-                [InlineKeyboardButton("🛠 Support", url=Config.SUPPORT_LINK), InlineKeyboardButton("👥 Refer Friends (+15)", callback_data="my_stats")]
+                [InlineKeyboardButton("📥 High Speed Download", url=streaming_link)]
             ])
         )
 

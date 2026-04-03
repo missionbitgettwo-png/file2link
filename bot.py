@@ -19,6 +19,7 @@ app = Client(
 @app.on_message(filters.command("start") & filters.private)
 async def start_command(client: Client, message: Message):
     user_id = message.from_user.id
+    db.add_user(user_id)
     
     # Check for referral
     text = message.text
@@ -142,12 +143,114 @@ async def admin_panel(client, message):
     t_users, t_refs = db.get_admin_stats()
     text = (
         "🛠 **Admin Command Center**\n\n"
-        f"📊 Total Users: `{t_users}`\n"
-        f"👥 Total Referrals: `{t_refs}`\n\n"
-        "**Available Actions:**\n"
-        "• `/broadcast [message]` - Send to all users\n"
-        "• `/stats` - Professional stats view"
+        f"📊 **Total Users:** `{t_users}`\n"
+        f"👥 **Total Referrals:** `{t_refs}`\n\n"
+        "**Available Commands:**\n"
+        "• `/stats` - View professional bot stats\n"
+        "• `/broadcast [text]` - Send announcement to all users\n"
+        "• `/users` - List all registered user IDs\n"
+        "• `/set_banner [script]` - Set HTML Banner (e.g., Adsterra)\n"
+        "• `/set_interstitial [script]` - Set Interstitial script\n"
+        "• `/set_smartlink [url]` - Set Smart Link / Direct Link\n"
+        "• `/del_ads` - Clear all web advertisements"
     )
+    await message.reply_text(text)
+
+@app.on_message(filters.command("stats") & filters.user(Config.ADMIN_ID))
+async def stats_command(client, message):
+    t_users, t_refs = db.get_admin_stats()
+    text = (
+        "📊 **Bot Real-time Statistics**\n"
+        "━━━━━━━━━━━━━━━━━━━━━━\n"
+        f"👤 Total Users: `{t_users}`\n"
+        f"🔗 Total Referrals: `{t_refs}`\n"
+        "━━━━━━━━━━━━━━━━━━━━━━\n"
+        "*(Data reflects all users who have ever messaged the bot)*"
+    )
+    await message.reply_text(text)
+
+@app.on_message(filters.command("id"))
+async def get_my_id(client, message):
+    await message.reply_text(f"Your Telegram ID: `{message.from_user.id}`")
+
+@app.on_message(filters.command("broadcast"))
+async def broadcast_command(client, message):
+    # Debugging: Check if user is admin
+    if message.from_user.id != Config.ADMIN_ID:
+        return await message.reply_text(
+            f"❌ **Access Denied!**\n\n"
+            f"Your Telegram ID: `{message.from_user.id}`\n"
+            f"Set Admin ID: `{Config.ADMIN_ID}`\n\n"
+            "Please make sure your ID matches the `ADMIN_ID` in the `.env` file."
+        )
+
+    if not message.reply_to_message and len(message.text.split()) < 2:
+        return await message.reply_text("❌ **Format:** `/broadcast [message]` or reply to a message.")
+    
+    broadcast_msg = message.reply_to_message if message.reply_to_message else message.text.split(None, 1)[1]
+    
+    users = db.get_all_users()
+    if not users:
+        return await message.reply_text("⚠️ **No users found in database!**")
+
+    status = await message.reply_text(f"📡 **Broadcasting to {len(users)} users...**")
+    
+    success = 0
+    failed = 0
+    
+    for user_id in users:
+        try:
+            if message.reply_to_message:
+                await broadcast_msg.copy(user_id)
+            else:
+                await client.send_message(user_id, broadcast_msg)
+            success += 1
+            await asyncio.sleep(0.05) # Slightly faster
+        except Exception as e:
+            failed += 1
+    
+    await status.edit_text(
+        "✅ **Broadcast Completed!**\n\n"
+        f"🚀 Successful: `{success}`\n"
+        f"❌ Failed: `{failed}`\n"
+        f"📊 Total Users: `{len(users)}`"
+    )
+
+@app.on_message(filters.command("set_banner") & filters.user(Config.ADMIN_ID))
+async def set_banner_cmd(client, message):
+    if len(message.text.split()) < 2: return await message.reply_text("❌ Provide Banner Script!")
+    script = message.text.split(None, 1)[1]
+    db.set_setting("banner_ad", script)
+    await message.reply_text("✅ Banner Ad updated!")
+
+@app.on_message(filters.command("set_interstitial") & filters.user(Config.ADMIN_ID))
+async def set_inter_cmd(client, message):
+    if len(message.text.split()) < 2: return await message.reply_text("❌ Provide Script!")
+    script = message.text.split(None, 1)[1]
+    db.set_setting("interstitial_ad", script)
+    await message.reply_text("✅ Interstitial Ad updated!")
+
+@app.on_message(filters.command("set_smartlink") & filters.user(Config.ADMIN_ID))
+async def set_smart_cmd(client, message):
+    if len(message.text.split()) < 2: return await message.reply_text("❌ Provide URL!")
+    url = message.text.split(None, 1)[1]
+    db.set_setting("smart_link", url)
+    await message.reply_text("✅ Smart Link updated!")
+
+@app.on_message(filters.command("del_ads") & filters.user(Config.ADMIN_ID))
+async def del_ads_cmd(client, message):
+    db.set_setting("banner_ad", None)
+    db.set_setting("interstitial_ad", None)
+    db.set_setting("smart_link", None)
+    await message.reply_text("🗑 All Web Ads cleared!")
+
+@app.on_message(filters.command("users") & filters.user(Config.ADMIN_ID))
+async def list_users_cmd(client, message):
+    users = db.get_all_users()
+    text = "👤 **List of Registered Users:**\n\n"
+    text += "\n".join([f"• `{uid}`" for uid in users[:50]]) # Limit to first 50
+    if len(users) > 50:
+        text += f"\n\n... and {len(users)-50} more."
     await message.reply_text(text)
 
 @app.on_callback_query(filters.regex("back_home"))
